@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monthly Coffee — Support with Nostr + Lightning</title>
+  <meta name="description" content="Buy a monthly cup of coffee with Nostr Wallet Connect. Supporters get their Nostr profile featured here." />
+  <meta name="theme-color" content="#000000" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-glow bg-glow-a" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-b" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#" aria-label="Home">
+        <span class="brand-mark" aria-hidden="true">☕</span>
+        <span class="brand-name">fun with <span class="brand-accent">coffee</span></span>
+      </a>
+      <div class="header-actions">
+        <span id="relay-status" class="relay-status" data-state="idle" title="Relay connection">
+          <span class="dot"></span><span id="relay-status-text">relays</span>
+        </span>
+        <button id="login-btn" class="btn btn-primary btn-sm" type="button">
+          <span class="btn-icon" aria-hidden="true">⚡</span>
+          <span id="login-btn-text">Log in with Nostr</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <p class="eyebrow">a monthly thank-you</p>
+      <h1>Buy me a <span class="text-accent">monthly coffee</span>.</h1>
+      <p class="hero-lead">
+        Support the work with a small recurring Lightning payment. Log in with Nostr,
+        subscribe via Nostr Wallet Connect, and get your profile featured right here as a thank you.
+      </p>
+
+      <div class="hero-card">
+        <div class="hero-card-left">
+          <div class="coffee-visual" aria-hidden="true">
+            <div class="coffee-cup">
+              <div class="coffee-steam">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="coffee-body">☕</div>
+            </div>
+          </div>
+        </div>
+        <div class="hero-card-right">
+          <p class="card-label">monthly supporter</p>
+          <div class="price-row">
+            <span class="price-amount" id="display-amount">1,000</span>
+            <span class="price-unit">sats / month</span>
+          </div>
+          <p class="price-note muted">~ a cup of coffee, every month. Cancel anytime from your wallet.</p>
+
+          <div id="logged-out-cta" class="cta-stack">
+            <button id="hero-login-btn" class="btn btn-primary btn-full" type="button">
+              <span class="btn-icon" aria-hidden="true">⚡</span>
+              Log in with Nostr to subscribe
+            </button>
+            <p class="muted small center">Uses your Nostr extension (NIP-07). Your profile is shown on the supporter wall.</p>
+          </div>
+
+          <div id="logged-in-cta" class="cta-stack" hidden>
+            <div class="you-card">
+              <img id="you-avatar" class="avatar" src="" alt="" />
+              <div class="you-meta">
+                <div class="you-label">subscribing as</div>
+                <div id="you-name" class="you-name">…</div>
+                <div id="you-npub" class="you-npub muted small"></div>
+              </div>
+              <button id="logout-btn" class="btn btn-ghost btn-xs" type="button" title="Log out">log out</button>
+            </div>
+
+            <a id="subscribe-link" class="btn btn-primary btn-full" href="#" target="_blank" rel="noopener noreferrer">
+              <span class="btn-icon" aria-hidden="true">☕</span>
+              Subscribe with ZapPlanner
+            </a>
+            <p class="muted small center">
+              Opens <span class="inline-brand">ZapPlanner</span> to confirm a monthly
+              <strong id="inline-amount">1,000 sats</strong> payment to
+              <code id="inline-recipient" class="code-inline">…</code> via NWC.
+            </p>
+
+            <div class="divider-row"><span>after you confirm</span></div>
+
+            <button id="claim-btn" class="btn btn-secondary btn-full" type="button">
+              <span class="btn-icon" aria-hidden="true">✦</span>
+              I subscribed — feature my profile
+            </button>
+            <p class="muted small center">Publishes a signed Nostr note so you appear on the wall below.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="trust-row">
+        <div class="trust-item">
+          <span class="trust-icon" aria-hidden="true">🔑</span>
+          <span><strong>You own it.</strong> Log in with your Nostr key, no account.</span>
+        </div>
+        <div class="trust-item">
+          <span class="trust-icon" aria-hidden="true">⚡</span>
+          <span><strong>Real Lightning.</strong> Recurring payments via NWC &amp; ZapPlanner.</span>
+        </div>
+        <div class="trust-item">
+          <span class="trust-icon" aria-hidden="true">💜</span>
+          <span><strong>Public thanks.</strong> Your profile featured on this page.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="supporters wrap" id="supporters">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">the wall of thanks</p>
+          <h2>Monthly supporters</h2>
+          <p class="muted section-lead">These wonderful humans keep the coffee flowing. Thank you.</p>
+        </div>
+        <div class="section-head-right">
+          <span id="supporter-count" class="count-pill">0 supporters</span>
+          <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button" title="Refresh supporters">
+            <span aria-hidden="true">↻</span> Refresh
+          </button>
+        </div>
+      </div>
+
+      <div id="supporters-grid" class="supporters-grid" aria-live="polite" aria-busy="true">
+        <!-- skeletons -->
+        <div class="supporter-card skeleton-card"><div class="sk sk-avatar"></div><div class="sk-lines"><div class="sk sk-line"></div><div class="sk sk-line short"></div></div></div>
+        <div class="supporter-card skeleton-card"><div class="sk sk-avatar"></div><div class="sk-lines"><div class="sk sk-line"></div><div class="sk sk-line short"></div></div></div>
+        <div class="supporter-card skeleton-card"><div class="sk sk-avatar"></div><div class="sk-lines"><div class="sk sk-line"></div><div class="sk sk-line short"></div></div></div>
+        <div class="supporter-card skeleton-card"><div class="sk sk-avatar"></div><div class="sk-lines"><div class="sk sk-line"></div><div class="sk sk-line short"></div></div></div>
+      </div>
+
+      <div id="supporters-empty" class="empty-state" hidden>
+        <div class="empty-icon" aria-hidden="true">☕</div>
+        <h3>No supporters yet</h3>
+        <p class="muted">Be the first to buy a monthly coffee and get your profile featured here.</p>
+      </div>
+
+      <p class="supporters-note muted small">
+        <span aria-hidden="true">ⓘ</span>
+        Supporters are listed from public Nostr events (kind 30078) signed by their own keys.
+        Active = subscribed within the last 35 days.
+      </p>
+    </section>
+
+    <section class="how wrap">
+      <p class="eyebrow">how it works</p>
+      <h2>Three steps, no account needed</h2>
+      <div class="steps">
+        <div class="step">
+          <div class="step-num">1</div>
+          <h3>Log in with Nostr</h3>
+          <p class="muted">Use a NIP-07 browser extension (like Alby or nos2x) to prove who you are. No email, no password.</p>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <h3>Subscribe with NWC</h3>
+          <p class="muted">ZapPlanner sets up a monthly Lightning payment from your NWC wallet. You stay in control and can cancel anytime.</p>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <h3>Get featured</h3>
+          <p class="muted">Publish your supporter badge to Nostr and your profile appears on this page as a public thank you.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-left">
+        <span class="brand-mark small-mark" aria-hidden="true">☕</span>
+        <span class="muted">Monthly Coffee</span>
+        <span class="muted sep">·</span>
+        <span class="muted small">powered by <a class="footer-link" href="https://nostr.com" target="_blank" rel="noopener noreferrer">Nostr</a>, <a class="footer-link" href="https://nwc.dev" target="_blank" rel="noopener noreferrer">NWC</a> &amp; <a class="footer-link" href="https://zapplanner.albylabs.com" target="_blank" rel="noopener noreferrer">ZapPlanner</a></span>
+      </div>
+      <div class="footer-right muted small">
+        made with <span class="heart" aria-label="love">♥</span> for freedom tech
+      </div>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
