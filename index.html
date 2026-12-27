@@ -6,13 +6,12 @@
   <title>Monthly Coffee — Support with Nostr + Lightning</title>
   <meta name="description" content="Buy a monthly cup of coffee with Nostr Wallet Connect. Supporters get their Nostr profile featured here." />
   <meta name="theme-color" content="#000000" />
-  <link rel="icon" href="coffee.jpg" type="image/jpeg" />
-  <link rel="apple-touch-icon" href="coffee.jpg" />
-  <meta property="og:image" content="coffee.jpg" />
+  <link rel="icon" href="/coffee.jpg" type="image/jpeg" />
+  <link rel="apple-touch-icon" href="/coffee.jpg" />
+  <meta property="og:image" content="/coffee.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div class="bg-glow bg-glow-a" aria-hidden="true"></div>
@@ -21,7 +20,7 @@
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="#" aria-label="Home">
-        <img class="brand-mark brand-mark-img" src="coffee.jpg" alt="" aria-hidden="true" />
+        <img class="brand-mark brand-mark-img" src="/coffee.jpg" alt="" aria-hidden="true" />
         <span class="brand-name">fun with <span class="brand-accent">coffee</span></span>
       </a>
       <div class="header-actions">
@@ -48,7 +47,7 @@
       <div class="hero-card">
         <div class="hero-card-left">
           <div class="coffee-visual">
-            <img class="hero-coffee-img" src="coffee.jpg" alt="Coffee" />
+            <img class="hero-coffee-img" src="/coffee.jpg" alt="Coffee" />
           </div>
         </div>
         <div class="hero-card-right">
@@ -148,7 +147,6 @@
       </div>
 
       <div id="supporters-grid" class="supporters-grid" aria-live="polite" aria-busy="true">
-        <!-- skeletons -->
         <div class="supporter-card skeleton-card"><div class="sk sk-avatar"></div><div class="sk-lines"><div class="sk sk-line"></div><div class="sk sk-line short"></div></div></div>
         <div class="supporter-card skeleton-card"><div class="sk sk-avatar"></div><div class="sk-lines"><div class="sk sk-line"></div><div class="sk sk-line short"></div></div></div>
         <div class="supporter-card skeleton-card"><div class="sk sk-avatar"></div><div class="sk-lines"><div class="sk sk-line"></div><div class="sk sk-line short"></div></div></div>
@@ -205,7 +203,6 @@
     </div>
   </footer>
 
-  <!-- Login modal -->
   <div id="login-modal" class="modal" hidden>
     <div class="modal-backdrop" id="login-modal-backdrop"></div>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
@@ -275,7 +272,6 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-
-  <script src="app.js"></script>
+  <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
