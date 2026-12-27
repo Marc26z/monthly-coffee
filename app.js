@@ -15,8 +15,9 @@ const CONFIG = {
   // Lightning address that receives the monthly coffee payments
   recipient: "marc@getalby.com",
 
-  // Amount per month in sats
-  amountSats: 1000,
+  // Default amount (5 USD worth of Bitcoin). Options are selectable in the UI.
+  amount: 5,
+  currency: "USD", // "USD" or "SATS"
 
   // Shown in the ZapPlanner comment
   message: "Monthly coffee ☕ (funwithfreedomtech.com)",
@@ -135,6 +136,8 @@ const state = {
   profile: null,     // kind 0 content for logged-in user
   profiles: new Map(), // pubkey hex -> profile object
   supporters: new Map(), // pubkey hex -> supporter event info
+  signer: null,      // { type: 'nip07'|'nip46', getPublicKey, signEvent, nip04?, close? }
+  bunker: null,      // nostr-tools BunkerSigner when using NIP-46/Amber
 };
 
 /* ----------------------------- Nostr relay pool -------------------------- */
@@ -256,45 +259,309 @@ function updateRelayStatus() {
   }
 }
 
-/* ------------------------------ NIP-07 login ----------------------------- */
-async function login() {
+/* ------------------------------ Login / Signers -------------------------- */
+function getActiveSigner() {
+  if (state.signer) return state.signer;
+  if (window.nostr && typeof window.nostr.getPublicKey === "function") return window.nostr;
+  return null;
+}
+
+async function signEventWithActiveSigner(event) {
+  const signer = getActiveSigner();
+  if (!signer || typeof signer.signEvent !== "function") throw new Error("No signer connected");
+  return await signer.signEvent(event);
+}
+
+function openLoginModal() {
+  $("#amber-panel").hidden = true;
+  $("#bunker-status").textContent = "";
+  $("#amber-status").textContent = "Waiting for Amber to connect…";
+  const qr = $("#amber-qr"); if (qr) { qr.removeAttribute("src"); qr.style.display = "none"; }
+  $("#login-modal").hidden = false;
+}
+function closeLoginModal() {
+  $("#login-modal").hidden = true;
+  // if a pending amber connect was never completed, close it
+  if (state._pendingBunker && !state.pubkey) {
+    try { state._pendingBunker.close(); } catch {}
+    state._pendingBunker = null;
+  }
+}
+
+async function loginWithExtension() {
   if (!window.nostr || typeof window.nostr.getPublicKey !== "function") {
     toast("No Nostr extension found. Install Alby, nos2x, or another NIP-07 extension.", "bad", 5000);
     return;
   }
-  const btn = $("#login-btn");
-  const heroBtn = $("#hero-login-btn");
-  btn.disabled = true; heroBtn.disabled = true;
-  $("#login-btn-text").textContent = "Connecting…";
+  const btn = $("#login-extension-btn");
+  btn.disabled = true;
   try {
     const pubkey = await window.nostr.getPublicKey();
     if (!/^[0-9a-f]{64}$/i.test(pubkey)) throw new Error("Invalid pubkey from extension");
-    state.pubkey = pubkey.toLowerCase();
-    state.npub = hexToNpub(state.pubkey);
-    localStorage.setItem("mc_pubkey", state.pubkey);
-    localStorage.setItem("mc_npub", state.npub);
-    onLoggedIn();
-    // fetch own profile
-    fetchProfiles([state.pubkey]).then(() => {
-      state.profile = state.profiles.get(state.pubkey) || null;
-      renderIdentity();
-    });
+    await finishLogin(pubkey.toLowerCase(), { type: "nip07" });
+    closeLoginModal();
     toast("Logged in as " + shortNpub(state.npub), "good");
   } catch (e) {
-    console.error("Login failed", e);
+    console.error("Extension login failed", e);
     toast("Login failed: " + (e && e.message ? e.message : "denied"), "bad");
   } finally {
-    btn.disabled = false; heroBtn.disabled = false;
-    syncLoginButton();
+    btn.disabled = false;
   }
 }
 
+/* --------------------------- NIP-46 / Amber ------------------------------ */
+let _nostrTools = null;
+async function loadNostrTools() {
+  if (_nostrTools) return _nostrTools;
+  // Use non-bundled imports so nip46/pool/pure share the same module instances.
+  const [nip46, pure, poolMod, nip44] = await Promise.all([
+    import("https://esm.sh/nostr-tools@2.10.4/nip46"),
+    import("https://esm.sh/nostr-tools@2.10.4/pure"),
+    import("https://esm.sh/nostr-tools@2.10.4/pool"),
+    import("https://esm.sh/nostr-tools@2.10.4/nip44"),
+  ]);
+  _nostrTools = { nip46, pure, poolMod, nip44 };
+  return _nostrTools;
+}
+
+function makeNostrConnectUri(clientPubkey, secret) {
+  const params = new URLSearchParams();
+  for (const r of ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nos.lol"]) params.append("relay", r);
+  params.set("secret", secret);
+  params.set("name", "Monthly Coffee");
+  params.set("url", window.location.origin + window.location.pathname);
+  params.set("perms", "sign_event:30078");
+  return "nostrconnect://" + clientPubkey + "?" + params.toString();
+}
+
+function parseBunkerUrl(raw) {
+  const input = (raw || "").trim();
+  const m = input.match(/^bunker:\/\/([0-9a-f]{64})\??(.*)$/i);
+  if (!m) throw new Error("Invalid bunker URL. It should look like bunker://<pubkey>?relay=wss://...&secret=...");
+  const pubkey = m[1].toLowerCase();
+  const params = new URLSearchParams(m[2] || "");
+  const relays = params.getAll("relay").map((r) => r.trim()).filter(Boolean);
+  const secret = params.get("secret") || "";
+  if (relays.length === 0) throw new Error("Bunker URL is missing a relay parameter");
+  return { pubkey, relays, secret };
+}
+
+function waitForNostrConnectResponse(pool, relays, clientPubkey, clientSk, secret, nip44, pure, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (fn) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { sub.close(); } catch {}
+      try { pool.close(relays); } catch {}
+      fn();
+    };
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error("Timed out waiting for Amber. Approve the connection in Amber, or paste a bunker:// URL instead.")));
+    }, timeoutMs || 120000);
+
+    const sub = pool.subscribeMany(relays, [{ kinds: [24133], "#p": [clientPubkey], since: Math.floor(Date.now() / 1000) - 30 }], {
+      async onevent(ev) {
+        if (done) return;
+        try {
+          const convKey = nip44.getConversationKey(clientSk, ev.pubkey);
+          const plain = nip44.decrypt(ev.content, convKey);
+          const msg = JSON.parse(plain);
+          if (!msg) return;
+          // Amber may send a connect request; reply with ack so it can proceed.
+          if (msg.method === "connect") {
+            try {
+              const reply = JSON.stringify({ id: msg.id, result: secret || "ack", error: null });
+              const enc = nip44.encrypt(reply, convKey);
+              const replyEv = pure.finalizeEvent({
+                kind: 24133,
+                created_at: Math.floor(Date.now() / 1000),
+                tags: [["p", ev.pubkey]],
+                content: enc,
+              }, clientSk);
+              await Promise.any(pool.publish(relays, replyEv));
+            } catch (e) { console.warn("ack reply failed", e); }
+            finish(() => resolve({ remotePubkey: ev.pubkey, relays, secret: (msg.params && msg.params[1]) || secret }));
+            return;
+          }
+          // Response-style ack
+          if (msg.result === secret || msg.result === "ack" || msg.result === "pong") {
+            finish(() => resolve({ remotePubkey: ev.pubkey, relays, secret }));
+          }
+        } catch (e) {
+          // ignore unrelated/undecryptable events
+        }
+      },
+    });
+  });
+}
+
+async function connectWithBunkerPointer(bp, clientSk, opts = {}) {
+  const { nip46, poolMod } = await loadNostrTools();
+  const pool = new poolMod.SimplePool();
+  const bunker = new nip46.BunkerSigner(clientSk, bp, { pool });
+  // For a pasted bunker:// URL we must send connect. For nostrconnect:// flow
+  // where Amber already approved, skip connect() (we already got the response).
+  if (opts.sendConnect) {
+    try { await bunker.connect(); } catch (e) { console.warn("bunker.connect() failed, continuing:", e); }
+  }
+  let pubkey = "";
+  try {
+    pubkey = await bunker.getPublicKey();
+  } catch (e) {
+    // Some signers need a connect first
+    if (!opts.sendConnect) {
+      try { await bunker.connect(); } catch {}
+      pubkey = await bunker.getPublicKey();
+    } else {
+      throw e;
+    }
+  }
+  if (!/^[0-9a-f]{64}$/i.test(pubkey || "")) throw new Error("Invalid pubkey from signer");
+  state.bunker = bunker;
+  state.signer = {
+    type: "nip46",
+    getPublicKey: () => bunker.getPublicKey(),
+    signEvent: (ev) => bunker.signEvent(ev),
+    nip04Encrypt: (pk, txt) => bunker.nip04Encrypt(pk, txt),
+    nip04Decrypt: (pk, ct) => bunker.nip04Decrypt(pk, ct),
+    close: () => { try { bunker.close(); pool.close(bp.relays); } catch {} },
+  };
+  try {
+    localStorage.setItem("mc_bunker", JSON.stringify({
+      clientSecretKey: Array.from(clientSk),
+      bp: { pubkey: bp.pubkey, relays: bp.relays || [], secret: bp.secret || null },
+    }));
+  } catch {}
+  return pubkey.toLowerCase();
+}
+
+async function loginWithAmber() {
+  const panel = $("#amber-panel");
+  const status = $("#amber-status");
+  const openLink = $("#amber-open-link");
+  panel.hidden = false;
+  status.textContent = "Preparing connection…";
+  try {
+    const { pure, poolMod, nip44, nip46 } = await loadNostrTools();
+    const clientSk = pure.generateSecretKey();
+    const clientPubkey = pure.getPublicKey(clientSk);
+    const secret = Math.random().toString(36).slice(2, 14);
+    const uri = makeNostrConnectUri(clientPubkey, secret);
+    const relays = ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nos.lol"];
+
+    $("#amber-uri-input").value = uri;
+    const intent = "intent:" + uri + "#Intent;scheme=nostrconnect;package=com.greenart7c3.nostrsigner;S.browser_fallback_url=" + encodeURIComponent(window.location.href) + ";end";
+    const isAndroid = /Android/i.test(navigator.userAgent);
+    openLink.href = isAndroid ? intent : uri;
+    openLink.onclick = null;
+    // QR for desktop/scan
+    const qr = $("#amber-qr");
+    if (qr) {
+      qr.src = "https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=10&data=" + encodeURIComponent(uri);
+      qr.style.display = "block";
+    }
+    status.textContent = "Tap 'Open Amber' on your Android phone (with Amber installed), approve the connection, then return here. Keep this page open.";
+    $("#bunker-status").textContent = "If Amber doesn't auto-connect, copy the bunker URL from Amber and paste it here, then press Connect.";
+
+    const pool = new poolMod.SimplePool();
+    const response = await waitForNostrConnectResponse(pool, relays, clientPubkey, clientSk, secret, nip44, pure, 120000);
+    status.textContent = "Amber approved. Finishing connection…";
+
+    const bp = { pubkey: response.remotePubkey, relays, secret: response.secret || secret };
+    const pubkey = await connectWithBunkerPointer(bp, clientSk, { sendConnect: false });
+    await finishLogin(pubkey, state.signer);
+    closeLoginModal();
+    toast("Connected with Amber as " + shortNpub(state.npub), "good");
+  } catch (e) {
+    console.error("Amber/NIP-46 login failed", e);
+    status.textContent = "Connection failed: " + (e && e.message ? e.message : "error") + " — you can also paste a bunker:// URL below.";
+    toast("Amber connection failed. Try pasting a bunker:// URL.", "bad", 5000);
+  }
+}
+
+async function loginWithBunkerUrl() {
+  const raw = ($("#bunker-input").value || "").trim();
+  const status = $("#bunker-status");
+  if (!raw.startsWith("bunker://")) {
+    status.textContent = "Enter a bunker:// URL (from Amber: copy bunker URL).";
+    return;
+  }
+  const btn = $("#bunker-connect-btn");
+  btn.disabled = true;
+  status.textContent = "Connecting…";
+  try {
+    const { pure } = await loadNostrTools();
+    const clientSk = pure.generateSecretKey();
+    const bp = parseBunkerUrl(raw);
+    const pubkey = await connectWithBunkerPointer(bp, clientSk, { sendConnect: true });
+    await finishLogin(pubkey, state.signer);
+    closeLoginModal();
+    toast("Connected as " + shortNpub(state.npub), "good");
+  } catch (e) {
+    console.error("Bunker login failed", e);
+    status.textContent = "Failed: " + (e && e.message ? e.message : "error");
+    toast("Bunker connection failed: " + (e && e.message ? e.message : "error"), "bad", 5000);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function restoreBunkerSession() {
+  const raw = localStorage.getItem("mc_bunker");
+  if (!raw) return false;
+  try {
+    const saved = JSON.parse(raw);
+    if (!saved || !saved.bp || !saved.bp.pubkey || !Array.isArray(saved.clientSecretKey)) return false;
+    const { nip46, poolMod } = await loadNostrTools();
+    const clientSk = Uint8Array.from(saved.clientSecretKey);
+    const pool = new poolMod.SimplePool();
+    const bunker = new nip46.BunkerSigner(clientSk, saved.bp, { pool });
+    try { await bunker.connect(); } catch (e) { console.warn("restore connect failed", e); }
+    const pubkey = await bunker.getPublicKey();
+    if (!/^[0-9a-f]{64}$/i.test(pubkey)) throw new Error("bad pubkey");
+    state.bunker = bunker;
+    state.signer = {
+      type: "nip46",
+      getPublicKey: () => bunker.getPublicKey(),
+      signEvent: (ev) => bunker.signEvent(ev),
+      close: () => { try { bunker.close(); } catch {} },
+    };
+    await finishLogin(pubkey.toLowerCase(), state.signer, { silent: true });
+    return true;
+  } catch (e) {
+    console.warn("Could not restore bunker session", e);
+    localStorage.removeItem("mc_bunker");
+    return false;
+  }
+}
+
+async function finishLogin(pubkey, signer, opts = {}) {
+  state.pubkey = pubkey.toLowerCase();
+  state.npub = hexToNpub(state.pubkey);
+  if (signer) state.signer = signer;
+  localStorage.setItem("mc_pubkey", state.pubkey);
+  localStorage.setItem("mc_npub", state.npub);
+  onLoggedIn();
+  fetchProfiles([state.pubkey]).then(() => {
+    state.profile = state.profiles.get(state.pubkey) || null;
+    renderIdentity();
+    syncSubscribeLink();
+  });
+  if (!opts.silent) syncLoginButton();
+}
+
 function logout() {
+  try { if (state.signer && typeof state.signer.close === "function") state.signer.close(); } catch {}
   state.pubkey = null;
   state.npub = null;
   state.profile = null;
+  state.signer = null;
+  state.bunker = null;
   localStorage.removeItem("mc_pubkey");
   localStorage.removeItem("mc_npub");
+  localStorage.removeItem("mc_bunker");
   onLoggedOut();
   toast("Logged out.");
 }
@@ -356,20 +623,39 @@ function fallbackAvatar(seed) {
   return "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg);
 }
 
+/* --------------------------- Amount selection ---------------------------- */
+function formatAmount(amount, currency) {
+  if (currency === "USD") return "$" + Number(amount).toFixed(2);
+  return fmtSats(amount) + " sats";
+}
+function amountLabel(amount, currency) {
+  if (currency === "USD") return "$" + Number(amount).toFixed(2) + " USD (in Bitcoin)";
+  return fmtSats(amount) + " sats";
+}
+function setAmount(amount, currency) {
+  CONFIG.amount = Number(amount);
+  CONFIG.currency = currency;
+  document.querySelectorAll(".amount-pill").forEach((btn) => {
+    const on = Number(btn.dataset.amount) === CONFIG.amount && btn.dataset.currency === CONFIG.currency;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  renderConfig();
+}
+
 /* --------------------------- ZapPlanner link ----------------------------- */
 function buildZapPlannerUrl() {
   const base = CONFIG.zapPlannerBase.replace(/\/+$/, "") + "/confirm";
   const params = new URLSearchParams();
-  params.set("amount", String(CONFIG.amountSats));
+  params.set("amount", String(CONFIG.amount));
   params.set("recipient", CONFIG.recipient);
   params.set("timeframe", "30d");
   params.set("comment", CONFIG.message);
-  // Identify the payer via LUD-18 payerdata so the recipient can tell who it is
+  if (CONFIG.currency && CONFIG.currency !== "SATS") params.set("currency", CONFIG.currency);
   if (state.npub) {
     const payer = { name: displayName(state.profile, state.npub), pubkey: state.pubkey, nostr: state.npub };
     params.set("payerdata", JSON.stringify(payer));
   }
-  // return URL back to this page
   params.set("returnUrl", window.location.href.split("#")[0]);
   return base + "?" + params.toString();
 }
@@ -377,13 +663,15 @@ function buildZapPlannerUrl() {
 function syncSubscribeLink() {
   const a = $("#subscribe-link");
   a.href = buildZapPlannerUrl();
-  $("#inline-amount").textContent = fmtSats(CONFIG.amountSats) + " sats";
+  $("#inline-amount").textContent = amountLabel(CONFIG.amount, CONFIG.currency);
   $("#inline-recipient").textContent = CONFIG.recipient;
 }
 
 function renderConfig() {
-  $("#display-amount").textContent = fmtSats(CONFIG.amountSats);
-  $("#inline-amount").textContent = fmtSats(CONFIG.amountSats) + " sats";
+  $("#display-amount").textContent = formatAmount(CONFIG.amount, CONFIG.currency);
+  const unit = $("#display-unit");
+  if (unit) unit.textContent = (CONFIG.currency === "USD" ? "USD" : "sats") + " / month";
+  $("#inline-amount").textContent = amountLabel(CONFIG.amount, CONFIG.currency);
   $("#inline-recipient").textContent = CONFIG.recipient;
   syncSubscribeLink();
 }
@@ -391,8 +679,9 @@ function renderConfig() {
 /* --------------------------- Supporter publishing ------------------------ */
 async function claimSupporterSpot() {
   if (!state.pubkey) { toast("Log in with Nostr first.", "bad"); return; }
-  if (!window.nostr || typeof window.nostr.signEvent !== "function") {
-    toast("Your Nostr extension cannot sign events.", "bad"); return;
+  const signer = getActiveSigner();
+  if (!signer || typeof signer.signEvent !== "function") {
+    toast("Your Nostr signer cannot sign events.", "bad"); return;
   }
   const btn = $("#claim-btn");
   btn.disabled = true;
@@ -402,8 +691,8 @@ async function claimSupporterSpot() {
     const content = JSON.stringify({
       npub: state.npub,
       name: displayName(state.profile, state.npub),
-      amount: CONFIG.amountSats,
-      currency: "SATS",
+      amount: CONFIG.amount,
+      currency: CONFIG.currency,
       period: "monthly",
       month: monthKey(now),
       message: "Monthly coffee supporter ☕",
@@ -413,15 +702,15 @@ async function claimSupporterSpot() {
       created_at: now,
       tags: [
         ["d", CONFIG.supporterDTag],
-        ["amount", String(CONFIG.amountSats)],
-        ["currency", "SATS"],
+        ["amount", String(CONFIG.amount)],
+        ["currency", CONFIG.currency],
         ["period", "monthly"],
         ["recipient", CONFIG.recipient],
       ],
       content,
       pubkey: state.pubkey,
     };
-    const signed = await window.nostr.signEvent(event);
+    const signed = await signEventWithActiveSigner(event);
     // basic sanity
     if (!signed || !signed.id || !signed.sig || signed.pubkey !== state.pubkey) {
       throw new Error("Extension returned an invalid signed event");
@@ -621,14 +910,20 @@ function toast(message, kind = "", ms = 3200) {
 }
 
 /* ------------------------------ Init ------------------------------------- */
-function restoreSession() {
+async function restoreSession() {
+  // try NIP-46 bunker session first
+  if (localStorage.getItem("mc_bunker")) {
+    const ok = await restoreBunkerSession();
+    if (ok) return;
+  }
   const pk = localStorage.getItem("mc_pubkey");
   const npub = localStorage.getItem("mc_npub");
   if (pk && /^[0-9a-f]{64}$/i.test(pk)) {
     state.pubkey = pk.toLowerCase();
     state.npub = npub && npub.startsWith("npub1") ? npub : hexToNpub(state.pubkey);
+    // extension session: will work if extension is present
+    if (window.nostr) state.signer = { type: "nip07" };
     onLoggedIn();
-    // refresh profile
     fetchProfiles([state.pubkey]).then(() => {
       state.profile = state.profiles.get(state.pubkey) || null;
       renderIdentity();
@@ -642,14 +937,34 @@ function restoreSession() {
 function bindUi() {
   $("#login-btn").addEventListener("click", () => {
     if (state.pubkey) { logout(); return; }
-    login();
+    openLoginModal();
   });
-  $("#hero-login-btn").addEventListener("click", login);
+  $("#hero-login-btn").addEventListener("click", openLoginModal);
   $("#logout-btn").addEventListener("click", logout);
+
+  // login modal
+  $("#login-modal-close").addEventListener("click", closeLoginModal);
+  $("#login-modal-backdrop").addEventListener("click", closeLoginModal);
+  $("#login-extension-btn").addEventListener("click", loginWithExtension);
+  $("#login-amber-btn").addEventListener("click", loginWithAmber);
+  $("#login-bunker-btn").addEventListener("click", () => { $("#amber-panel").hidden = false; $("#bunker-input").focus(); });
+  $("#bunker-connect-btn").addEventListener("click", loginWithBunkerUrl);
+  $("#bunker-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); loginWithBunkerUrl(); } });
+  $("#amber-copy-btn").addEventListener("click", async () => {
+    const v = $("#amber-uri-input").value;
+    if (!v) return;
+    try { await navigator.clipboard.writeText(v); toast("Connection URI copied", "good"); }
+    catch { $("#amber-uri-input").select(); document.execCommand("copy"); toast("Connection URI copied", "good"); }
+  });
   $("#claim-btn").addEventListener("click", claimSupporterSpot);
   $("#refresh-btn").addEventListener("click", () => {
     toast("Refreshing supporters…");
     loadSupporters();
+  });
+
+  // Amount selection
+  document.querySelectorAll(".amount-pill").forEach((btn) => {
+    btn.addEventListener("click", () => setAmount(btn.dataset.amount, btn.dataset.currency));
   });
 
   // Keep subscribe link fresh (payerdata depends on profile name)

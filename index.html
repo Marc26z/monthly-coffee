@@ -6,6 +6,9 @@
   <title>Monthly Coffee — Support with Nostr + Lightning</title>
   <meta name="description" content="Buy a monthly cup of coffee with Nostr Wallet Connect. Supporters get their Nostr profile featured here." />
   <meta name="theme-color" content="#000000" />
+  <link rel="icon" href="coffee.jpg" type="image/jpeg" />
+  <link rel="apple-touch-icon" href="coffee.jpg" />
+  <meta property="og:image" content="coffee.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -18,7 +21,7 @@
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="#" aria-label="Home">
-        <span class="brand-mark" aria-hidden="true">☕</span>
+        <img class="brand-mark brand-mark-img" src="coffee.jpg" alt="" aria-hidden="true" />
         <span class="brand-name">fun with <span class="brand-accent">coffee</span></span>
       </a>
       <div class="header-actions">
@@ -44,22 +47,34 @@
 
       <div class="hero-card">
         <div class="hero-card-left">
-          <div class="coffee-visual" aria-hidden="true">
-            <div class="coffee-cup">
-              <div class="coffee-steam">
-                <span></span><span></span><span></span>
-              </div>
-              <div class="coffee-body">☕</div>
-            </div>
+          <div class="coffee-visual">
+            <img class="hero-coffee-img" src="coffee.jpg" alt="Coffee" />
           </div>
         </div>
         <div class="hero-card-right">
           <p class="card-label">monthly supporter</p>
           <div class="price-row">
-            <span class="price-amount" id="display-amount">1,000</span>
-            <span class="price-unit">sats / month</span>
+            <span class="price-amount" id="display-amount">$5.00</span>
+            <span class="price-unit" id="display-unit">USD / month</span>
           </div>
-          <p class="price-note muted">~ a cup of coffee, every month. Cancel anytime from your wallet.</p>
+          <p class="price-note muted" id="price-note">~ a cup of coffee, paid as Bitcoin over Lightning. Cancel anytime from your wallet.</p>
+          <div class="amount-options" id="amount-options" aria-label="Donation amount">
+            <button type="button" class="amount-pill active" data-amount="5" data-currency="USD">
+              <span class="pill-radio" aria-hidden="true"></span>
+              <span class="pill-label">$5.00 USD</span>
+              <span class="pill-sub">worth of Bitcoin</span>
+            </button>
+            <button type="button" class="amount-pill" data-amount="2" data-currency="USD">
+              <span class="pill-radio" aria-hidden="true"></span>
+              <span class="pill-label">$2.00 USD</span>
+              <span class="pill-sub">worth of Bitcoin</span>
+            </button>
+            <button type="button" class="amount-pill" data-amount="1000" data-currency="SATS">
+              <span class="pill-radio" aria-hidden="true"></span>
+              <span class="pill-label">1,000 sats</span>
+              <span class="pill-sub">fixed sats</span>
+            </button>
+          </div>
 
           <div id="logged-out-cta" class="cta-stack">
             <button id="hero-login-btn" class="btn btn-primary btn-full" type="button">
@@ -189,6 +204,75 @@
       </div>
     </div>
   </footer>
+
+  <!-- Login modal -->
+  <div id="login-modal" class="modal" hidden>
+    <div class="modal-backdrop" id="login-modal-backdrop"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">nostr login</p>
+          <h2 id="login-modal-title" class="modal-title">Log in to subscribe</h2>
+        </div>
+        <button id="login-modal-close" class="btn btn-ghost btn-xs modal-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <p class="muted small modal-lead">Choose how to connect your Nostr identity. Your key stays in your app.</p>
+
+      <div class="login-options">
+        <button id="login-extension-btn" class="login-option" type="button">
+          <span class="login-option-icon" aria-hidden="true">🧩</span>
+          <span class="login-option-body">
+            <span class="login-option-title">Browser extension</span>
+            <span class="login-option-sub">Alby, nos2x, or any NIP-07 extension</span>
+          </span>
+        </button>
+
+        <button id="login-amber-btn" class="login-option" type="button">
+          <span class="login-option-icon" aria-hidden="true">🤖</span>
+          <span class="login-option-body">
+            <span class="login-option-title">Amber (Android)</span>
+            <span class="login-option-sub">Connect with the Amber signer app via Nostr Connect</span>
+          </span>
+        </button>
+
+        <button id="login-bunker-btn" class="login-option" type="button">
+          <span class="login-option-icon" aria-hidden="true">🔗</span>
+          <span class="login-option-body">
+            <span class="login-option-title">Bunker URL</span>
+            <span class="login-option-sub">Paste a bunker:// connection string (NIP-46)</span>
+          </span>
+        </button>
+      </div>
+
+      <div id="amber-panel" class="nip46-panel" hidden>
+        <p class="nip46-label">Connect with Amber</p>
+        <p class="muted small"><strong>Recommended (most reliable):</strong> in Amber open <em>Applications</em> → add/copy a <code>bunker://</code> URL, then paste it below and press Connect.</p>
+
+        <div class="nip46-uri-row">
+          <input id="bunker-input" class="field-input" type="text" placeholder="bunker://&lt;pubkey&gt;?relay=...&secret=..." aria-label="Bunker URL" />
+          <button id="bunker-connect-btn" class="btn btn-primary btn-sm" type="button">Connect</button>
+        </div>
+        <p id="bunker-status" class="muted small nip46-status"></p>
+
+        <details class="amber-alt">
+          <summary>Or pair by scanning/opening a nostrconnect link</summary>
+          <p class="muted small">Open Amber on this phone and tap the button, or scan the QR with Amber. Keep this page open while approving.</p>
+          <a id="amber-open-link" class="btn btn-secondary btn-full" href="#" rel="noopener noreferrer">
+            <span class="btn-icon" aria-hidden="true">🤖</span>
+            Open Amber
+          </a>
+          <div class="qr-wrap">
+            <img id="amber-qr" class="qr-img" alt="nostrconnect QR code" width="220" height="220" />
+          </div>
+          <div class="nip46-uri-row">
+            <input id="amber-uri-input" class="field-input" type="text" readonly value="" aria-label="Nostr connect URI" />
+            <button id="amber-copy-btn" class="btn btn-secondary btn-sm" type="button">Copy</button>
+          </div>
+          <p id="amber-status" class="muted small nip46-status">Waiting for Amber to connect…</p>
+        </details>
+      </div>
+    </div>
+  </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 

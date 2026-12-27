@@ -1,0 +1,4 @@
+.nsite-nsec
+.nsite-npub
+.nostr-cache.lmdb
+.nostr-cache.lmdb.recovery-lock
