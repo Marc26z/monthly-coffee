@@ -246,7 +246,7 @@
 
       <div id="amber-panel" class="nip46-panel" hidden>
         <p class="nip46-label">Connect with Amber</p>
-        <p class="muted small"><strong>Recommended (most reliable):</strong> in Amber open <em>Applications</em> → add/copy a <code>bunker://</code> URL, then paste it below and press Connect.</p>
+        <p class="muted small"><strong>On Android, use this:</strong> in Amber open <em>Applications</em> → add/copy a <code>bunker://</code> URL, then paste it below and press Connect.</p>
 
         <div class="nip46-uri-row">
           <input id="bunker-input" class="field-input" type="text" placeholder="bunker://&lt;pubkey&gt;?relay=...&secret=..." aria-label="Bunker URL" />
@@ -255,12 +255,13 @@
         <p id="bunker-status" class="muted small nip46-status"></p>
 
         <details class="amber-alt">
-          <summary>Or pair by scanning/opening a nostrconnect link</summary>
-          <p class="muted small">Open Amber on this phone and tap the button, or scan the QR with Amber. Keep this page open while approving.</p>
-          <a id="amber-open-link" class="btn btn-secondary btn-full" href="#" rel="noopener noreferrer">
-            <span class="btn-icon" aria-hidden="true">🤖</span>
-            Open Amber
-          </a>
+          <summary>Other device / QR code (nostrconnect)</summary>
+          <p class="muted small">
+            Amber does not register <code>nostrconnect://</code> with Android, so a browser link on this phone cannot open it.
+            On this device, use the <code>bunker://</code> URL above.
+            To connect from another device, open this page there and scan the code with Amber's built-in scanner
+            (<em>Scan QR</em> in the app), then approve. Keep this page open while approving.
+          </p>
           <div class="qr-wrap">
             <img id="amber-qr" class="qr-img" alt="nostrconnect QR code" width="220" height="220" />
           </div>

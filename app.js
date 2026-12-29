@@ -119,6 +119,13 @@ function relTime(tsSec) {
 function isSafeUrl(u) {
   return typeof u === "string" && /^https?:\/\//i.test(u);
 }
+function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message || "Timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 function displayName(profile, npub) {
   const p = profile || {};
   const name = (p.display_name || p.displayName || p.name || "").trim();
@@ -343,6 +350,11 @@ function parseBunkerUrl(raw) {
   const relays = params.getAll("relay").map((r) => r.trim()).filter(Boolean);
   const secret = params.get("secret") || "";
   if (relays.length === 0) throw new Error("Bunker URL is missing a relay parameter");
+  // Amber can run a private relay on the phone itself. Other apps can reach it, a browser page cannot.
+  const isLoopback = (r) => /^wss?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i.test(r);
+  if (relays.every(isLoopback)) {
+    throw new Error("This bunker URL only uses Amber's local relay, which a browser cannot reach. In Amber, turn off the local bunker relay setting and copy a new bunker:// URL.");
+  }
   return { pubkey, relays, secret };
 }
 
@@ -372,7 +384,7 @@ function waitForNostrConnectResponse(pool, relays, clientPubkey, clientSk, secre
           // Amber may send a connect request; reply with ack so it can proceed.
           if (msg.method === "connect") {
             try {
-              const reply = JSON.stringify({ id: msg.id, result: secret || "ack", error: null });
+              const reply = JSON.stringify({ id: msg.id, result: "ack", error: null });
               const enc = nip44.encrypt(reply, convKey);
               const replyEv = pure.finalizeEvent({
                 kind: 24133,
@@ -400,20 +412,25 @@ function waitForNostrConnectResponse(pool, relays, clientPubkey, clientSk, secre
 async function connectWithBunkerPointer(bp, clientSk, opts = {}) {
   const { nip46, poolMod } = await loadNostrTools();
   const pool = new poolMod.SimplePool();
+  // Open the relay sockets *before* the signer subscribes. nostr-tools does not
+  // re-subscribe when a relay connects late or drops, so on a slow mobile link the
+  // requests could go out while the replies are never heard (stuck on "Connecting…").
+  await Promise.allSettled((bp.relays || []).map((r) => pool.ensureRelay(r)));
   const bunker = new nip46.BunkerSigner(clientSk, bp, { pool });
+  const connectTimeout = "Timed out reaching your signer's relays. Check your connection and try again.";
   // For a pasted bunker:// URL we must send connect. For nostrconnect:// flow
   // where Amber already approved, skip connect() (we already got the response).
   if (opts.sendConnect) {
-    try { await bunker.connect(); } catch (e) { console.warn("bunker.connect() failed, continuing:", e); }
+    try { await withTimeout(bunker.connect(), 20000, connectTimeout); } catch (e) { console.warn("bunker.connect() failed, continuing:", e); }
   }
   let pubkey = "";
   try {
-    pubkey = await bunker.getPublicKey();
+    pubkey = await withTimeout(bunker.getPublicKey(), 20000, connectTimeout);
   } catch (e) {
     // Some signers need a connect first
     if (!opts.sendConnect) {
-      try { await bunker.connect(); } catch {}
-      pubkey = await bunker.getPublicKey();
+      try { await withTimeout(bunker.connect(), 20000, connectTimeout); } catch {}
+      pubkey = await withTimeout(bunker.getPublicKey(), 20000, connectTimeout);
     } else {
       throw e;
     }
@@ -440,11 +457,12 @@ async function connectWithBunkerPointer(bp, clientSk, opts = {}) {
 async function loginWithAmber() {
   const panel = $("#amber-panel");
   const status = $("#amber-status");
-  const openLink = $("#amber-open-link");
+  const details = panel.querySelector("details.amber-alt");
+  if (details) details.open = true;
   panel.hidden = false;
   status.textContent = "Preparing connection…";
   try {
-    const { pure, poolMod, nip44, nip46 } = await loadNostrTools();
+    const { pure, poolMod, nip44 } = await loadNostrTools();
     const clientSk = pure.generateSecretKey();
     const clientPubkey = pure.getPublicKey(clientSk);
     const secret = Math.random().toString(36).slice(2, 14);
@@ -452,18 +470,17 @@ async function loginWithAmber() {
     const relays = ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nos.lol"];
 
     $("#amber-uri-input").value = uri;
-    const intent = "intent:" + uri + "#Intent;scheme=nostrconnect;package=com.greenart7c3.nostrsigner;S.browser_fallback_url=" + encodeURIComponent(window.location.href) + ";end";
-    const isAndroid = /Android/i.test(navigator.userAgent);
-    openLink.href = isAndroid ? intent : uri;
-    openLink.onclick = null;
-    // QR for desktop/scan
+    // NOTE: there is deliberately no "Open Amber" button here. Amber only registers the
+    // `nostrsigner://` scheme with Android (not `nostrconnect://`), so a browser link or an
+    // intent:// URL pinned to Amber's package can never resolve. Same-device users must paste
+    // a bunker:// URL instead; the QR below only works from a second device running Amber.
     const qr = $("#amber-qr");
     if (qr) {
       qr.src = "https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=10&data=" + encodeURIComponent(uri);
       qr.style.display = "block";
     }
-    status.textContent = "Tap 'Open Amber' on your Android phone (with Amber installed), approve the connection, then return here. Keep this page open.";
-    $("#bunker-status").textContent = "If Amber doesn't auto-connect, copy the bunker URL from Amber and paste it here, then press Connect.";
+    status.textContent = "Scan the QR with Amber on another device, approve, then return here. Keep this page open.";
+    $("#bunker-status").textContent = "On this phone: copy the bunker URL from Amber, paste it above and press Connect.";
 
     const pool = new poolMod.SimplePool();
     const response = await waitForNostrConnectResponse(pool, relays, clientPubkey, clientSk, secret, nip44, pure, 120000);
@@ -518,8 +535,9 @@ async function restoreBunkerSession() {
     const clientSk = Uint8Array.from(saved.clientSecretKey);
     const pool = new poolMod.SimplePool();
     const bunker = new nip46.BunkerSigner(clientSk, saved.bp, { pool });
-    try { await bunker.connect(); } catch (e) { console.warn("restore connect failed", e); }
-    const pubkey = await bunker.getPublicKey();
+    const connectTimeout = "Timed out reaching your signer's relays.";
+    try { await withTimeout(bunker.connect(), 20000, connectTimeout); } catch (e) { console.warn("restore connect failed", e); }
+    const pubkey = await withTimeout(bunker.getPublicKey(), 20000, connectTimeout);
     if (!/^[0-9a-f]{64}$/i.test(pubkey)) throw new Error("bad pubkey");
     state.bunker = bunker;
     state.signer = {
@@ -534,6 +552,31 @@ async function restoreBunkerSession() {
     console.warn("Could not restore bunker session", e);
     localStorage.removeItem("mc_bunker");
     return false;
+  }
+}
+
+/**
+ * Android suspends Firefox while Amber is in the foreground, which drops the relay
+ * sockets. nostr-tools will not re-subscribe on its own, so test the link when the
+ * page becomes visible again and rebuild the session from storage if it is dead.
+ */
+async function ensureBunkerAlive() {
+  if (!state.bunker || state._bunkerCheck) return;
+  state._bunkerCheck = true;
+  try {
+    await withTimeout(state.bunker.ping(), 8000, "ping timed out");
+  } catch (e) {
+    console.warn("Signer connection lost, reconnecting", e);
+    try { state.bunker.close(); } catch {}
+    state.bunker = null;
+    state.signer = null;
+    const ok = await restoreBunkerSession();
+    if (!ok) {
+      toast("Lost the connection to your signer. Please log in again.", "bad", 5000);
+      logout();
+    }
+  } finally {
+    state._bunkerCheck = false;
   }
 }
 
@@ -970,6 +1013,11 @@ function bindUi() {
   // Keep subscribe link fresh (payerdata depends on profile name)
   $("#subscribe-link").addEventListener("pointerdown", syncSubscribeLink);
   $("#subscribe-link").addEventListener("focus", syncSubscribeLink);
+
+  // Returning from Amber (or any other app): make sure the signer link is still alive
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") ensureBunkerAlive();
+  });
 }
 
 function main() {
