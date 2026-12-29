@@ -13,7 +13,7 @@
 // >>> EDIT THESE to make the page yours <<<
 const CONFIG = {
   // Lightning address that receives the monthly coffee payments
-  recipient: "marc@getalby.com",
+  recipient: "funwithfreedomtech@breez.cash",
 
   // Default amount (5 USD worth of Bitcoin). Options are selectable in the UI.
   amount: 5,
