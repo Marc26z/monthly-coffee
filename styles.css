@@ -373,6 +373,23 @@ code {
   height: 1px;
   background: var(--border);
 }
+
+/* Bookmark reminder (ZapPlanner) */
+.bookmark-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  background: rgba(247, 162, 60, 0.08);
+  border: 1px solid rgba(247, 162, 60, 0.35);
+  border-radius: 12px;
+  color: #d6d6de;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+.bookmark-note p { margin: 0; }
+.bookmark-note strong { color: #f7a23c; }
+.bookmark-icon { font-size: 1.1rem; line-height: 1.4; flex-shrink: 0; }
 /* Trust row */
 .trust-row {
   display: grid;
